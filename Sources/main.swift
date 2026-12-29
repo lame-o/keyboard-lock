@@ -42,6 +42,16 @@ struct Shortcut: Equatable {
 
     var displayString: String { Self.modifierSymbols(modifiers) + keyName }
 
+    /// "Control + Option + Command + L", for anyone who's half asleep.
+    var spelledOut: String {
+        var parts: [String] = []
+        if modifiers.contains(.control) { parts.append("Control") }
+        if modifiers.contains(.option) { parts.append("Option") }
+        if modifiers.contains(.shift) { parts.append("Shift") }
+        if modifiers.contains(.command) { parts.append("Command") }
+        return (parts + [keyName]).joined(separator: " + ")
+    }
+
     var carbonModifiers: UInt32 {
         var m: UInt32 = 0
         if modifiers.contains(.command) { m |= UInt32(cmdKey) }
@@ -353,7 +363,14 @@ final class HUD {
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
 
-    func show(symbol: String, text: String, detail: String? = nil, below anchor: NSStatusBarButton?) {
+    func hide() {
+        hideTask?.cancel()
+        panel?.orderOut(nil)
+        panel = nil
+    }
+
+    /// A persistent HUD stays above everything until hide() or the next show().
+    func show(symbol: String, text: String, detail: String? = nil, persistent: Bool = false, below anchor: NSStatusBarButton?) {
         hideTask?.cancel()
         panel?.orderOut(nil)
 
@@ -372,8 +389,8 @@ final class HUD {
         textStack.spacing = 1
         if let detail {
             let sub = NSTextField(labelWithString: detail)
-            sub.font = .systemFont(ofSize: 11)
-            sub.textColor = .secondaryLabelColor
+            sub.font = .systemFont(ofSize: persistent ? 13 : 11)
+            sub.textColor = persistent ? .labelColor : .secondaryLabelColor
             textStack.addArrangedSubview(sub)
         }
 
@@ -386,7 +403,9 @@ final class HUD {
         glass.cornerRadius = 20
         glass.contentView = stack
 
-        let size = stack.fittingSize
+        // The row's own insets give way when the text is tall, so size from the text.
+        var size = stack.fittingSize
+        size.height = max(size.height, textStack.fittingSize.height + 20)
         let panel = NSPanel(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.borderless, .nonactivatingPanel],
@@ -395,7 +414,8 @@ final class HUD {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = .statusBar
+        panel.level = persistent ? .screenSaver : .statusBar
+        panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.contentView = glass
@@ -420,6 +440,7 @@ final class HUD {
         }
         self.panel = panel
 
+        guard !persistent else { return }
         let visibleFor: Duration = detail == nil ? .seconds(1.4) : .seconds(2.4)
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: visibleFor)
@@ -649,6 +670,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         onUnlockShortcut = { [weak self] in self?.apply(keyboard: false, pointer: false) }
         refreshUI()
 
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+
         // Never leave input blocked behind a lock screen or a switched-out session.
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(self, selector: #selector(forceUnlock), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
@@ -777,7 +801,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let gained = names(keyboard: keyboard && !before.keyboard, pointer: pointer && !before.pointer)
         let lost = names(keyboard: !keyboard && before.keyboard, pointer: !pointer && before.pointer)
-        if !gained.isEmpty {
+        if keyboard && pointer {
+            showUnlockReminder()
+        } else if !gained.isEmpty {
             hud.show(symbol: "lock.fill", text: "\(names(keyboard: keyboard, pointer: pointer)) Locked",
                      detail: "Press \(shortcut.displayString) to unlock", below: statusItem.button)
         } else if !lost.isEmpty {
@@ -785,11 +811,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// With both locks on the menu is out of reach, so the way out stays on screen.
+    private func showUnlockReminder() {
+        hud.show(symbol: "lock.fill", text: "Keyboard & Trackpad Locked",
+                 detail: "To unlock, press \(shortcut.displayString)\n\(shortcut.spelledOut)",
+                 persistent: true, below: statusItem.button)
+    }
+
+    /// Displays came, went or changed size: put the reminder back in place.
+    @objc private func screensChanged() {
+        if blocker.keyboardLocked && blocker.pointerLocked { showUnlockReminder() }
+    }
+
     @objc private func forceUnlock() {
         pendingLock?.cancel()
         pendingLock = nil
         guard blocker.isActive else { return }
         apply(keyboard: false, pointer: false, announce: false)
+        hud.hide()
     }
 
     private func promptForAccess() {

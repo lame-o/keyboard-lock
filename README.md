@@ -5,6 +5,7 @@ A tiny macOS menu bar app that ignores every key press while the screen keeps pl
 - Blocks all keys, including Space, Escape, media/volume/brightness keys, Caps Lock, fn/Globe and ⌘Tab
 - Optional **Trackpad Lock** that ignores clicks, scrolling, gestures and pointer movement
 - A keyboard shortcut (⌃⌥⌘L by default, change it in **Lock Shortcut…**) locks and unlocks from anywhere. It's the way out when the trackpad is locked
+- With both locks on, a small popup under the menu bar stays above everything and shows the unlock shortcut
 - Native look: a Wi-Fi-style switch in the menu, and a glass HUD when you lock or unlock
 - About 450 KB on disk, ~14 MB of memory, 0% CPU when idle; it only watches input while locked
 - Unlocks automatically when the Mac locks, sleeps or starts the screensaver, so you can always type your password
